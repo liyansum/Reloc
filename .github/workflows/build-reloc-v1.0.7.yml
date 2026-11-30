@@ -1,0 +1,63 @@
+name: Build Reloc v1.0.7
+on:
+  push:
+    branches:
+      - build/reloc-v1.0.7
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 31d43fbf108f0202c2188f699c5fa0e3b0a8bd67
+          persist-credentials: false
+      - name: Generate the Xcode project
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen --version
+          xcodegen generate
+      - name: Compile Release for iPhone and iPad
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project Reloc.xcodeproj \
+            -scheme Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Verify and package the unsigned IPA
+        run: |
+          set -euo pipefail
+          app=build/DerivedData/Build/Products/Release-iphoneos/Reloc.app
+          plist="$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = 1.0.7
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = 8
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = dev.reloc.ios
+          test "$(lipo -archs "$app/Reloc")" = arm64
+          file "$app/Reloc"
+          test ! -e "$app/MFi/certificate.p7b"
+          test ! -e "$app/MFi/identity.pk8"
+          mkdir -p build/Payload
+          ditto "$app" build/Payload/Reloc.app
+          (cd build && zip -qr Reloc-1.0.7-unsigned.ipa Payload)
+          unzip -tq build/Reloc-1.0.7-unsigned.ipa
+          shasum -a 256 build/Reloc-1.0.7-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Reloc-1.0.7-unsigned
+          path: build/Reloc-1.0.7-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
